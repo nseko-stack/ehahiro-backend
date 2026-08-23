@@ -5,9 +5,9 @@ class Crop {
         const { data, error } = await supabase
             .from('crops')
             .select('*')
-            .order('name');
+            .order('name', { ascending: true });
         if (error) throw error;
-        return data;
+        return data || [];
     }
 
     static async create(cropData) {
@@ -27,7 +27,7 @@ class Crop {
             .eq('id', cropId)
             .select();
         if (error) throw error;
-        return data.length > 0;
+        return data && data.length > 0;
     }
 
     static async delete(cropId) {
@@ -44,10 +44,11 @@ class Crop {
             .from('crops')
             .select('*')
             .eq('id', cropId)
-            .single();
+            .maybeSingle();
         if (error) throw error;
-        return data;
+        return data || null;
     }
 }
 
 module.exports = Crop;
+

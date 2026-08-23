@@ -1,12 +1,19 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { auth } = require('../middleware/auth');
 const router = express.Router();
+
+const JWT_SECRET = process.env.JWT_SECRET || 'agri-price-tracker-super-secret-jwt-key-2024';
 
 router.post('/register', async (req, res) => {
     try {
-        const { name, phone, role, location } = req.body;
-        const trimmedPhone = phone.replace(/\s+/g, ''); // Remove spaces
+        const { name, phone, role, location, email } = req.body;
+        if (!name || !phone) {
+            return res.status(400).json({ error: 'Name and phone number are required' });
+        }
+
+        const trimmedPhone = phone.replace(/\s+/g, '');
         
         // Check if user exists
         const existingUser = await User.findByPhone(trimmedPhone);
@@ -14,14 +21,24 @@ router.post('/register', async (req, res) => {
             return res.status(400).json({ error: 'Phone number already registered' });
         }
 
-        const userId = await User.create({ name, phone: trimmedPhone, role, location });
-        const token = jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: '7d' });
+        const userRole = role || 'farmer';
+        const userId = await User.create({ 
+            name, 
+            phone: trimmedPhone, 
+            role: userRole, 
+            location: location || '', 
+            email: email || '' 
+        });
+
+        const createdUser = await User.findById(userId);
+        const token = jwt.sign({ id: userId }, JWT_SECRET, { expiresIn: '7d' });
         
         res.status(201).json({ 
             token, 
-            user: { id: userId, name, phone: trimmedPhone, role } 
+            user: createdUser || { id: userId, name, phone: trimmedPhone, role: userRole, location, email } 
         });
     } catch (error) {
+        console.error('Registration error:', error);
         res.status(400).json({ error: error.message });
     }
 });
@@ -29,19 +46,29 @@ router.post('/register', async (req, res) => {
 router.post('/login', async (req, res) => {
     try {
         const { phone } = req.body;
-        const trimmedPhone = phone.replace(/\s+/g, ''); // Remove spaces
-        console.log('Login attempt with phone:', trimmedPhone);
-        const user = await User.findByPhone(trimmedPhone);
-        console.log('User found:', user ? user.name : 'null');
-        
-        if (!user) {
-            return res.status(400).json({ error: 'Invalid phone number' });
+        if (!phone) {
+            return res.status(400).json({ error: 'Phone number is required' });
         }
 
-        const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, { expiresIn: '7d' });
+        const trimmedPhone = phone.replace(/\s+/g, '');
+        console.log('Login attempt with phone:', trimmedPhone);
+        const user = await User.findByPhone(trimmedPhone);
+        
+        if (!user) {
+            return res.status(400).json({ error: 'Invalid phone number or user not registered' });
+        }
+
+        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
         res.json({ 
             token, 
-            user: { id: user.id, name: user.name, role: user.role } 
+            user: { 
+                id: user.id, 
+                name: user.name, 
+                phone: user.phone, 
+                role: user.role, 
+                location: user.location, 
+                email: user.email 
+            } 
         });
     } catch (error) {
         console.error('Login error:', error);
@@ -49,4 +76,13 @@ router.post('/login', async (req, res) => {
     }
 });
 
-module.exports = router;
+// Get current user profile
+router.get('/me', auth, async (req, res) => {
+    try {
+        res.json({ user: req.user });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+module.exports = router;

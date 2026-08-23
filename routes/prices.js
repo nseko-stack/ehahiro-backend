@@ -6,22 +6,34 @@ const Market = require('../models/Market');
 const multer = require('multer');
 const csv = require('csv-parser');
 const fs = require('fs');
+const path = require('path');
 const router = express.Router();
 
+const AT = (process.env.AT_USERNAME && process.env.AT_API_KEY) ? require('africastalking')({
+    apiKey: process.env.AT_API_KEY,
+    username: process.env.AT_USERNAME
+}) : null;
+
 // Configure multer for file uploads
+const uploadsDir = path.join(__dirname, '..', 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
 const upload = multer({
-  dest: 'uploads/',
+  dest: uploadsDir,
   fileFilter: (req, file, cb) => {
-    if (file.mimetype === 'text/csv') {
+    if (file.mimetype === 'text/csv' || file.originalname.endsWith('.csv')) {
       cb(null, true);
     } else {
       cb(new Error('Only CSV files are allowed'), false);
     }
   },
   limits: {
-    fileSize: 1024 * 1024 // 1MB limit
+    fileSize: 5 * 1024 * 1024 // 5MB limit
   }
 });
+
 
 // Bulk upload prices from CSV (AGENT/ADMIN only)
 router.post('/bulk', auth, requireRole(['agent', 'admin']), upload.single('csvFile'), async (req, res) => {

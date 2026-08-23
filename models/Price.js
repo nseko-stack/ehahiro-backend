@@ -1,135 +1,171 @@
 const { supabase } = require('../config/supabase');
 
+const formatPrice = (p) => {
+    if (!p) return null;
+    return {
+        ...p,
+        crop_name: p.crop?.name || '',
+        market_name: p.market?.name || '',
+        location: p.market?.location || '',
+        agent_name: p.agent?.name || ''
+    };
+};
+
 class Price {
     static async create(priceData) {
-        const [result] = await db.execute(
-            'INSERT INTO prices (crop_id, market_id, price, agent_id) VALUES (?, ?, ?, ?)',
-            [priceData.crop_id, priceData.market_id, priceData.price, priceData.agent_id]
-        );
-        return result.insertId;
+        const { data, error } = await supabase
+            .from('prices')
+            .insert([{
+                crop_id: priceData.crop_id,
+                market_id: priceData.market_id,
+                price: parseFloat(priceData.price),
+                agent_id: priceData.agent_id,
+                date: priceData.date || new Date().toISOString()
+            }])
+            .select()
+            .single();
+        if (error) throw error;
+        return data.id;
     }
 
     static async findTodayByCropMarket(cropId, marketId) {
-        const [rows] = await db.execute(
-            'SELECT * FROM prices WHERE crop_id = ? AND market_id = ? AND DATE(date) = CURDATE()',
-            [cropId, marketId]
-        );
-        return rows[0];
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+
+        const { data, error } = await supabase
+            .from('prices')
+            .select('*')
+            .eq('crop_id', cropId)
+            .eq('market_id', marketId)
+            .gte('date', startOfDay.toISOString())
+            .order('date', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+        if (error) throw error;
+        return data || null;
     }
 
     static async upsertToday(cropId, marketId, price, agentId) {
-        // Check if exists
         const existing = await this.findTodayByCropMarket(cropId, marketId);
         if (existing) {
-            // Update existing
-            const [result] = await db.execute(
-                'UPDATE prices SET price = ?, agent_id = ?, date = NOW() WHERE id = ?',
-                [price, agentId, existing.id]
-            );
+            const { error } = await supabase
+                .from('prices')
+                .update({
+                    price: parseFloat(price),
+                    agent_id: agentId,
+                    date: new Date().toISOString()
+                })
+                .eq('id', existing.id);
+            if (error) throw error;
             return { id: existing.id, updated: true };
         } else {
-            // Create new
-            return { id: await this.create({ crop_id: cropId, market_id: marketId, price, agent_id: agentId }), updated: false };
+            const id = await this.create({
+                crop_id: cropId,
+                market_id: marketId,
+                price: parseFloat(price),
+                agent_id: agentId
+            });
+            return { id, updated: false };
         }
     }
 
     static async findAll() {
-        const [rows] = await db.execute(`
-            SELECT p.*, 
-                   c.name as crop_name, 
-                   m.name as market_name, 
-                   u.name as agent_name
-            FROM prices p
-            JOIN crops c ON p.crop_id = c.id
-            JOIN markets m ON p.market_id = m.id
-            JOIN users u ON p.agent_id = u.id
-            ORDER BY p.date DESC 
-            LIMIT 50
-        `);
-        return rows;
+        const { data, error } = await supabase
+            .from('prices')
+            .select('*, crop:crops(id, name), market:markets(id, name, location), agent:users(id, name)')
+            .order('date', { ascending: false })
+            .limit(50);
+        if (error) throw error;
+        return (data || []).map(formatPrice);
     }
 
     static async findByCrop(cropId) {
-        const [rows] = await db.execute(`
-            SELECT p.*, m.name as market_name, m.location
-            FROM prices p
-            JOIN markets m ON p.market_id = m.id
-            WHERE p.crop_id = ?
-            ORDER BY p.date DESC
-        `, [cropId]);
-        return rows;
+        const { data, error } = await supabase
+            .from('prices')
+            .select('*, crop:crops(id, name), market:markets(id, name, location), agent:users(id, name)')
+            .eq('crop_id', cropId)
+            .order('date', { ascending: false });
+        if (error) throw error;
+        return (data || []).map(formatPrice);
     }
 
     static async findTodaysPrices() {
-        const [rows] = await db.execute(`
-            SELECT p.*, c.name as crop_name, m.name as market_name
-            FROM prices p
-            JOIN crops c ON p.crop_id = c.id
-            JOIN markets m ON p.market_id = m.id
-            WHERE DATE(p.date) = CURDATE()
-            ORDER BY p.price DESC
-        `);
-        return rows;
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+
+        const { data, error } = await supabase
+            .from('prices')
+            .select('*, crop:crops(id, name), market:markets(id, name, location), agent:users(id, name)')
+            .gte('date', startOfDay.toISOString())
+            .order('price', { ascending: false });
+        if (error) throw error;
+        return (data || []).map(formatPrice);
     }
 
     static async findByAgent(agentId) {
-        const [rows] = await db.execute(`
-            SELECT p.*, c.name as crop_name, m.name as market_name
-            FROM prices p
-            JOIN crops c ON p.crop_id = c.id
-            JOIN markets m ON p.market_id = m.id
-            WHERE p.agent_id = ?
-            ORDER BY p.date DESC
-            LIMIT 20
-        `, [agentId]);
-        return rows;
+        const { data, error } = await supabase
+            .from('prices')
+            .select('*, crop:crops(id, name), market:markets(id, name, location), agent:users(id, name)')
+            .eq('agent_id', agentId)
+            .order('date', { ascending: false })
+            .limit(20);
+        if (error) throw error;
+        return (data || []).map(formatPrice);
     }
 
     static async findHistorical(cropId = null, marketId = null, days = 30) {
-        let query = `
-            SELECT p.*, c.name as crop_name, m.name as market_name, m.location
-            FROM prices p
-            JOIN crops c ON p.crop_id = c.id
-            JOIN markets m ON p.market_id = m.id
-            WHERE p.date >= DATE_SUB(NOW(), INTERVAL ? DAY)
-        `;
-        const params = [days];
+        const daysInt = parseInt(days) || 30;
+        const pastDate = new Date(Date.now() - daysInt * 24 * 60 * 60 * 1000).toISOString();
+
+        let query = supabase
+            .from('prices')
+            .select('*, crop:crops(id, name), market:markets(id, name, location), agent:users(id, name)')
+            .gte('date', pastDate);
+
         if (cropId) {
-            query += ` AND p.crop_id = ?`;
-            params.push(cropId);
+            query = query.eq('crop_id', cropId);
         }
         if (marketId) {
-            query += ` AND p.market_id = ?`;
-            params.push(marketId);
+            query = query.eq('market_id', marketId);
         }
-        query += ` ORDER BY p.date ASC`;
-        const [rows] = await db.execute(query, params);
-        return rows;
+
+        const { data, error } = await query.order('date', { ascending: true });
+        if (error) throw error;
+        return (data || []).map(formatPrice);
     }
 
     static async update(priceId, price) {
-        const [result] = await db.execute(
-            'UPDATE prices SET price = ? WHERE id = ?',
-            [price, priceId]
-        );
-        return result.affectedRows > 0;
+        const { data, error } = await supabase
+            .from('prices')
+            .update({
+                price: parseFloat(price),
+                date: new Date().toISOString()
+            })
+            .eq('id', priceId)
+            .select();
+        if (error) throw error;
+        return data && data.length > 0;
     }
 
     static async delete(priceId) {
-        const [result] = await db.execute(
-            'DELETE FROM prices WHERE id = ?',
-            [priceId]
-        );
-        return result.affectedRows > 0;
+        const { error } = await supabase
+            .from('prices')
+            .delete()
+            .eq('id', priceId);
+        if (error) throw error;
+        return true;
     }
 
     static async findById(priceId) {
-        const [rows] = await db.execute(
-            'SELECT * FROM prices WHERE id = ?',
-            [priceId]
-        );
-        return rows[0];
+        const { data, error } = await supabase
+            .from('prices')
+            .select('*, crop:crops(id, name), market:markets(id, name, location), agent:users(id, name)')
+            .eq('id', priceId)
+            .maybeSingle();
+        if (error) throw error;
+        return formatPrice(data);
     }
 }
 
-module.exports = Price;
+module.exports = Price;

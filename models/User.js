@@ -2,24 +2,26 @@ const { supabase } = require('../config/supabase');
 
 class User {
     static async findByPhone(phone) {
+        const trimmedPhone = phone ? phone.replace(/\s+/g, '') : '';
         const { data, error } = await supabase
             .from('users')
             .select('*')
-            .eq('phone', phone)
-            .single();
+            .eq('phone', trimmedPhone)
+            .maybeSingle();
         if (error) throw error;
-        return data;
+        return data || null;
     }
 
     static async create(userData) {
+        const trimmedPhone = userData.phone ? userData.phone.replace(/\s+/g, '') : '';
         const { data, error } = await supabase
             .from('users')
             .insert([{
                 name: userData.name,
-                phone: userData.phone,
-                email: userData.email,
+                phone: trimmedPhone,
+                email: userData.email || null,
                 role: userData.role,
-                location: userData.location
+                location: userData.location || null
             }])
             .select()
             .single();
@@ -33,7 +35,7 @@ class User {
             .select('id, name, phone, email, role, location, created_at')
             .order('created_at', { ascending: false });
         if (error) throw error;
-        return data;
+        return data || [];
     }
 
     static async findById(id) {
@@ -41,9 +43,9 @@ class User {
             .from('users')
             .select('*')
             .eq('id', id)
-            .single();
+            .maybeSingle();
         if (error) throw error;
-        return data;
+        return data || null;
     }
 
     static async findAllByRole(role) {
@@ -52,23 +54,24 @@ class User {
             .select('*')
             .eq('role', role);
         if (error) throw error;
-        return data;
+        return data || [];
     }
 
     static async update(id, userData) {
+        const updatePayload = {};
+        if (userData.name !== undefined) updatePayload.name = userData.name;
+        if (userData.phone !== undefined) updatePayload.phone = userData.phone.replace(/\s+/g, '');
+        if (userData.email !== undefined) updatePayload.email = userData.email;
+        if (userData.role !== undefined) updatePayload.role = userData.role;
+        if (userData.location !== undefined) updatePayload.location = userData.location;
+
         const { data, error } = await supabase
             .from('users')
-            .update({
-                name: userData.name,
-                phone: userData.phone,
-                email: userData.email,
-                role: userData.role,
-                location: userData.location
-            })
+            .update(updatePayload)
             .eq('id', id)
             .select();
         if (error) throw error;
-        return data.length > 0;
+        return data && data.length > 0;
     }
 
     static async delete(id) {
@@ -77,7 +80,8 @@ class User {
             .delete()
             .eq('id', id);
         if (error) throw error;
+        return true;
     }
 }
 
-module.exports = User;
+module.exports = User;

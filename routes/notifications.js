@@ -1,10 +1,10 @@
 const express = require('express');
-const AT = process.env.AT_USERNAME ? require('africastalking')({
+const AT = (process.env.AT_USERNAME && process.env.AT_API_KEY) ? require('africastalking')({
     apiKey: process.env.AT_API_KEY,
     username: process.env.AT_USERNAME
   }) : null;
 const { auth, requireRole } = require('../middleware/auth');
-const db = require('../config/database');
+const { supabase } = require('../config/supabase');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const Subscription = require('../models/Subscription');
@@ -33,7 +33,7 @@ router.post('/bulk-sms', auth, requireRole(['admin']), async (req, res) => {
     try {
         const { message } = req.body;
         const farmers = await User.findAllByRole('farmer');
-        const phones = farmers.map(f => f.phone);
+        const phones = farmers.map(f => f.phone).filter(Boolean);
         const userIds = farmers.map(f => f.id);
         
         if (AT && phones.length > 0) {
@@ -63,9 +63,9 @@ router.post('/price-alert/:cropId/:marketId', auth, requireRole(['agent', 'admin
         // Get all users subscribed to this crop/market combo
         const subscribers = await Subscription.findSubscribedUsers(cropId, marketId);
         const userIds = subscribers.map(s => s.id);
-        const phones = subscribers.map(s => s.phone);
+        const phones = subscribers.map(s => s.phone).filter(Boolean);
         
-        if (phones.length === 0) {
+        if (phones.length === 0 && userIds.length === 0) {
             return res.json({ message: 'No subscribers to notify' });
         }
         
@@ -144,50 +144,51 @@ router.get('/unread-count', auth, async (req, res) => {
 // Get all notifications (ADMIN only)
 router.get('/admin/all', auth, requireRole(['admin']), async (req, res) => {
     try {
-        const { page = 1, limit = 50, type, userId } = req.query;
-        const offset = (page - 1) * limit;
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 50;
+        const { type, userId } = req.query;
         
-        let query = 'SELECT n.*, u.name as user_name, u.phone FROM notifications n JOIN users u ON n.user_id = u.id';
-        let params = [];
+        let query = supabase
+            .from('notifications')
+            .select('*, user:users(name, phone)', { count: 'exact' });
         
         if (type) {
-            query += ' WHERE n.type = ?';
-            params.push(type);
+            query = query.eq('type', type);
         }
         
         if (userId) {
-            query += type ? ' AND' : ' WHERE';
-            query += ' n.user_id = ?';
-            params.push(userId);
+            query = query.eq('user_id', userId);
         }
         
-        query += ' ORDER BY n.created_at DESC LIMIT ? OFFSET ?';
-        params.push(parseInt(limit), parseInt(offset));
+        const from = (page - 1) * limit;
+        const to = from + limit - 1;
         
-        const [rows] = await db.execute(query, params);
+        const { data, count, error } = await query
+            .order('created_at', { ascending: false })
+            .range(from, to);
         
-        // Get total count
-        let countQuery = 'SELECT COUNT(*) as total FROM notifications n';
-        if (type || userId) {
-            countQuery += ' WHERE';
-            if (type) countQuery += ' n.type = ?';
-            if (userId) countQuery += (type ? ' AND' : '') + ' n.user_id = ?';
-        }
+        if (error) throw error;
         
-        const [countRows] = await db.execute(countQuery, params.slice(0, -2)); // Remove limit and offset
+        const notifications = (data || []).map(n => ({
+            ...n,
+            user_name: n.user?.name || '',
+            phone: n.user?.phone || ''
+        }));
         
+        const total = count || 0;
         res.json({
-            notifications: rows,
+            notifications,
             pagination: {
-                page: parseInt(page),
-                limit: parseInt(limit),
-                total: countRows[0].total,
-                pages: Math.ceil(countRows[0].total / limit)
+                page,
+                limit,
+                total,
+                pages: Math.ceil(total / limit) || 1
             }
         });
     } catch (error) {
+        console.error('Admin notifications error:', error);
         res.status(500).json({ error: error.message });
     }
 });
 
-module.exports = router;
+module.exports = router;

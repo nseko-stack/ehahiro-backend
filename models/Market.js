@@ -5,9 +5,9 @@ class Market {
         const { data, error } = await supabase
             .from('markets')
             .select('*')
-            .order('name');
+            .order('name', { ascending: true });
         if (error) throw error;
-        return data;
+        return data || [];
     }
 
     static async create(marketData) {
@@ -15,7 +15,7 @@ class Market {
             .from('markets')
             .insert([{
                 name: marketData.name,
-                location: marketData.location
+                location: marketData.location || null
             }])
             .select()
             .single();
@@ -24,16 +24,17 @@ class Market {
     }
 
     static async update(marketId, marketData) {
+        const updatePayload = {};
+        if (marketData.name !== undefined) updatePayload.name = marketData.name;
+        if (marketData.location !== undefined) updatePayload.location = marketData.location;
+
         const { data, error } = await supabase
             .from('markets')
-            .update({
-                name: marketData.name,
-                location: marketData.location
-            })
+            .update(updatePayload)
             .eq('id', marketId)
             .select();
         if (error) throw error;
-        return data.length > 0;
+        return data && data.length > 0;
     }
 
     static async delete(marketId) {
@@ -50,10 +51,11 @@ class Market {
             .from('markets')
             .select('*')
             .eq('id', marketId)
-            .single();
+            .maybeSingle();
         if (error) throw error;
-        return data;
+        return data || null;
     }
 }
 
 module.exports = Market;
+

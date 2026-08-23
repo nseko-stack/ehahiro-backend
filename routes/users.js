@@ -1,7 +1,7 @@
 const express = require('express');
 const User = require('../models/User');
 const { auth, requireRole } = require('../middleware/auth');
-const db = require('../config/database');
+const { supabase } = require('../config/supabase');
 const router = express.Router();
 
 router.get('/', auth, requireRole(['admin']), async (req, res) => {
@@ -15,20 +15,76 @@ router.get('/', auth, requireRole(['admin']), async (req, res) => {
 
 router.get('/stats', auth, requireRole(['admin']), async (req, res) => {
     try {
-        const [farmers] = await db.execute("SELECT COUNT(*) as count FROM users WHERE role = 'farmer'");
-        const [agents] = await db.execute("SELECT COUNT(*) as count FROM users WHERE role = 'agent'");
-        const [pricesToday] = await db.execute("SELECT COUNT(*) as count FROM prices WHERE DATE(date) = CURDATE()");
-        const [smsToday] = await db.execute("SELECT COUNT(*) as count FROM notifications WHERE type = 'sms' AND DATE(created_at) = CURDATE()");
-        const [avgMaize] = await db.execute("SELECT AVG(price) as avg FROM prices p JOIN crops c ON p.crop_id = c.id WHERE c.name = 'Maize' AND DATE(p.date) = CURDATE()");
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+        const startOfDayIso = startOfDay.toISOString();
+
+        // 1. Total farmers count
+        const { count: totalFarmers } = await supabase
+            .from('users')
+            .select('*', { count: 'exact', head: true })
+            .eq('role', 'farmer');
+
+        // 2. Total agents count
+        const { count: totalAgents } = await supabase
+            .from('users')
+            .select('*', { count: 'exact', head: true })
+            .eq('role', 'agent');
+
+        // 3. Prices recorded today count
+        const { count: totalPricesToday } = await supabase
+            .from('prices')
+            .select('*', { count: 'exact', head: true })
+            .gte('date', startOfDayIso);
+
+        // 4. SMS sent today count
+        const { count: smsSentToday } = await supabase
+            .from('notifications')
+            .select('*', { count: 'exact', head: true })
+            .eq('type', 'sms')
+            .gte('created_at', startOfDayIso);
+
+        // 5. Avg Maize Price today (or latest if none today)
+        const { data: maizeCrop } = await supabase
+            .from('crops')
+            .select('id')
+            .ilike('name', 'maize')
+            .maybeSingle();
+
+        let avgMaizePrice = 0;
+        if (maizeCrop) {
+            let { data: maizePrices } = await supabase
+                .from('prices')
+                .select('price')
+                .eq('crop_id', maizeCrop.id)
+                .gte('date', startOfDayIso);
+
+            if (!maizePrices || maizePrices.length === 0) {
+                // Fallback to recent maize prices if no prices logged yet today
+                const recent = await supabase
+                    .from('prices')
+                    .select('price')
+                    .eq('crop_id', maizeCrop.id)
+                    .order('date', { ascending: false })
+                    .limit(10);
+                maizePrices = recent.data || [];
+            }
+
+            if (maizePrices.length > 0) {
+                const total = maizePrices.reduce((sum, p) => sum + parseFloat(p.price || 0), 0);
+                avgMaizePrice = Math.round(total / maizePrices.length);
+            }
+        }
         
         res.json({
-            totalFarmers: farmers[0].count,
-            totalAgents: agents[0].count,
-            totalPricesToday: pricesToday[0].count,
-            smsSentToday: smsToday[0].count,
-            avgMaizePrice: Math.round(avgMaize[0].avg || 0)
+            totalFarmers: totalFarmers || 0,
+            totalAgents: totalAgents || 0,
+            totalPricesToday: totalPricesToday || 0,
+            smsSentToday: smsSentToday || 0,
+            avgMaizePrice
         });
     } catch (error) {
+        console.error('Stats error:', error);
         res.status(500).json({ error: error.message });
     }
 });
@@ -36,44 +92,68 @@ router.get('/stats', auth, requireRole(['admin']), async (req, res) => {
 // Get recent activity (ADMIN only)
 router.get('/activity', auth, requireRole(['admin']), async (req, res) => {
     try {
-        const { limit = 20 } = req.query;
+        const limit = parseInt(req.query.limit) || 20;
         
-        // Get recent user registrations
-        const [newUsers] = await db.execute(
-            'SELECT id, name, role, created_at, "user_registration" as type FROM users ORDER BY created_at DESC LIMIT ?',
-            [parseInt(limit)]
-        );
+        // 1. Get recent user registrations
+        const { data: usersData } = await supabase
+            .from('users')
+            .select('id, name, role, created_at')
+            .order('created_at', { ascending: false })
+            .limit(limit);
         
-        // Get recent price updates
-        const [priceUpdates] = await db.execute(`
-            SELECT p.id, c.name as crop_name, m.name as market_name, p.price, p.date, u.name as agent_name, "price_update" as type
-            FROM prices p
-            JOIN crops c ON p.crop_id = c.id
-            JOIN markets m ON p.market_id = m.id
-            JOIN users u ON p.agent_id = u.id
-            ORDER BY p.date DESC LIMIT ?
-        `, [parseInt(limit)]);
+        // 2. Get recent price updates
+        const { data: pricesData } = await supabase
+            .from('prices')
+            .select('id, price, date, crop:crops(name), market:markets(name), agent:users(name)')
+            .order('date', { ascending: false })
+            .limit(limit);
         
-        // Get recent notifications
-        const [notifications] = await db.execute(`
-            SELECT n.id, n.message, n.type, n.created_at, u.name as user_name, "notification" as activity_type
-            FROM notifications n
-            JOIN users u ON n.user_id = u.id
-            ORDER BY n.created_at DESC LIMIT ?
-        `, [parseInt(limit)]);
+        // 3. Get recent notifications
+        const { data: notificationsData } = await supabase
+            .from('notifications')
+            .select('id, message, type, created_at, user:users(name)')
+            .order('created_at', { ascending: false })
+            .limit(limit);
         
-        // Combine and sort by date
-        const activities = [
-            ...newUsers.map(u => ({ ...u, timestamp: u.created_at })),
-            ...priceUpdates.map(p => ({ ...p, timestamp: p.date })),
-            ...notifications.map(n => ({ ...n, timestamp: n.created_at, type: n.activity_type }))
-        ].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).slice(0, parseInt(limit));
+        // Format and combine
+        const newUsers = (usersData || []).map(u => ({
+            id: `user_${u.id}`,
+            name: u.name,
+            role: u.role,
+            type: 'user_registration',
+            timestamp: u.created_at
+        }));
+
+        const priceUpdates = (pricesData || []).map(p => ({
+            id: `price_${p.id}`,
+            crop_name: p.crop?.name || '',
+            market_name: p.market?.name || '',
+            price: p.price,
+            agent_name: p.agent?.name || '',
+            type: 'price_update',
+            timestamp: p.date
+        }));
+
+        const notifications = (notificationsData || []).map(n => ({
+            id: `notif_${n.id}`,
+            message: n.message,
+            notification_type: n.type,
+            user_name: n.user?.name || '',
+            type: 'notification',
+            timestamp: n.created_at
+        }));
+
+        const activities = [...newUsers, ...priceUpdates, ...notifications]
+            .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+            .slice(0, limit);
         
         res.json(activities);
     } catch (error) {
+        console.error('Activity error:', error);
         res.status(500).json({ error: error.message });
     }
 });
+
 
 router.delete('/:id', auth, requireRole(['admin']), async (req, res) => {
     try {

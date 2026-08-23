@@ -2,49 +2,81 @@ const { supabase } = require('../config/supabase');
 
 class Notification {
     static async create(userId, message, type = 'in_app') {
-        const [result] = await db.execute(
-            'INSERT INTO notifications (user_id, message, type) VALUES (?, ?, ?)',
-            [userId, message, type]
-        );
-        return result.insertId;
+        const { data, error } = await supabase
+            .from('notifications')
+            .insert([{
+                user_id: userId,
+                message,
+                type,
+                is_read: false,
+                created_at: new Date().toISOString()
+            }])
+            .select()
+            .single();
+        if (error) throw error;
+        return data.id;
     }
 
     static async findByUserId(userId) {
-        const [rows] = await db.execute(
-            'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50',
-            [userId]
-        );
-        return rows;
+        const { data, error } = await supabase
+            .from('notifications')
+            .select('*')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .limit(50);
+        if (error) throw error;
+        return data || [];
     }
 
     static async markAsRead(notificationId, userId) {
-        const [result] = await db.execute(
-            'UPDATE notifications SET is_read = TRUE WHERE id = ? AND user_id = ?',
-            [notificationId, userId]
-        );
-        return result.affectedRows > 0;
+        const { data, error } = await supabase
+            .from('notifications')
+            .update({ is_read: true })
+            .eq('id', notificationId)
+            .eq('user_id', userId)
+            .select();
+        if (error) throw error;
+        return data && data.length > 0;
     }
 
     static async markAllAsRead(userId) {
-        const [result] = await db.execute(
-            'UPDATE notifications SET is_read = TRUE WHERE user_id = ? AND is_read = FALSE',
-            [userId]
-        );
-        return result.affectedRows;
+        const { data, error } = await supabase
+            .from('notifications')
+            .update({ is_read: true })
+            .eq('user_id', userId)
+            .eq('is_read', false)
+            .select();
+        if (error) throw error;
+        return data ? data.length : 0;
     }
 
     static async getUnreadCount(userId) {
-        const [rows] = await db.execute(
-            'SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = FALSE',
-            [userId]
-        );
-        return rows[0].count;
+        const { count, error } = await supabase
+            .from('notifications')
+            .select('*', { count: 'exact', head: true })
+            .eq('user_id', userId)
+            .eq('is_read', false);
+        if (error) throw error;
+        return count || 0;
     }
 
     static async createBulk(userIds, message, type = 'in_app') {
-        const values = userIds.map(id => `(${id}, '${message.replace(/'/g, "''")}', '${type}')`).join(', ');
-        await db.execute(`INSERT INTO notifications (user_id, message, type) VALUES ${values}`);
+        if (!userIds || userIds.length === 0) return [];
+        const rows = userIds.map(uid => ({
+            user_id: uid,
+            message,
+            type,
+            is_read: false,
+            created_at: new Date().toISOString()
+        }));
+
+        const { data, error } = await supabase
+            .from('notifications')
+            .insert(rows)
+            .select();
+        if (error) throw error;
+        return data || [];
     }
 }
 
-module.exports = Notification;
+module.exports = Notification;
