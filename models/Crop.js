@@ -1,19 +1,26 @@
 const { supabase } = require('../config/supabase');
 
 class Crop {
-    static async findAll() {
-        const { data, error } = await supabase
+    static async findAll(categoryId = null) {
+        let query = supabase
             .from('crops')
-            .select('*')
-            .order('name', { ascending: true });
+            .select('*, category:categories(id, name)');
+        if (categoryId !== null) {
+            query = query.eq('category_id', categoryId);
+        }
+        const { data, error } = await query.order('name', { ascending: true });
         if (error) throw error;
         return data || [];
     }
 
     static async create(cropData) {
+        const crop = { name: cropData.name };
+        if (cropData.category_id !== undefined) {
+            crop.category_id = cropData.category_id;
+        }
         const { data, error } = await supabase
             .from('crops')
-            .insert([{ name: cropData.name }])
+            .insert([crop])
             .select()
             .single();
         if (error) throw error;
@@ -21,9 +28,13 @@ class Crop {
     }
 
     static async update(cropId, cropData) {
+        const updatePayload = {};
+        if (cropData.name !== undefined) updatePayload.name = cropData.name;
+        if (cropData.category_id !== undefined) updatePayload.category_id = cropData.category_id;
+
         const { data, error } = await supabase
             .from('crops')
-            .update({ name: cropData.name })
+            .update(updatePayload)
             .eq('id', cropId)
             .select();
         if (error) throw error;
@@ -42,7 +53,7 @@ class Crop {
     static async findById(cropId) {
         const { data, error } = await supabase
             .from('crops')
-            .select('*')
+            .select('*, category:categories(id, name)')
             .eq('id', cropId)
             .maybeSingle();
         if (error) throw error;
@@ -51,4 +62,3 @@ class Crop {
 }
 
 module.exports = Crop;
-

@@ -1,7 +1,5 @@
-const jwt = require('jsonwebtoken');
 const { supabase } = require('../config/supabase');
-
-const JWT_SECRET = process.env.JWT_SECRET || 'agri-price-tracker-super-secret-jwt-key-2024';
+const { verifySession } = require('../config/jwt');
 
 const auth = async (req, res, next) => {
     try {
@@ -11,15 +9,18 @@ const auth = async (req, res, next) => {
         const token = header.replace(/^Bearer\s+/i, '');
         if (!token) return res.status(401).json({ error: 'No token provided' });
 
-        const decoded = jwt.verify(token, JWT_SECRET);
+        const decoded = verifySession(token);
         const { data: user, error } = await supabase
             .from('users')
-            .select('*')
+            .select('id, name, phone, email, role, location, created_at, is_active')
             .eq('id', decoded.id)
             .maybeSingle();
-            
+
         if (error || !user) return res.status(401).json({ error: 'User not found' });
-        
+        if (user.is_active === false) {
+            return res.status(401).json({ error: 'Account is deactivated' });
+        }
+
         req.user = user;
         next();
     } catch (error) {
@@ -36,4 +37,4 @@ const requireRole = (roles) => {
     };
 };
 
-module.exports = { auth, requireRole };
+module.exports = { auth, requireRole };

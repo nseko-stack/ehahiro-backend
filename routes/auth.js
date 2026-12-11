@@ -1,41 +1,49 @@
 const express = require('express');
-const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const { auth } = require('../middleware/auth');
+const { signSession } = require('../config/jwt');
+const {
+    isValidPassword,
+    hashPassword,
+    PASSWORD_MIN_LENGTH,
+    PASSWORD_MAX_BYTES
+} = require('../config/password');
 const router = express.Router();
-
-const JWT_SECRET = process.env.JWT_SECRET || 'agri-price-tracker-super-secret-jwt-key-2024';
 
 router.post('/register', async (req, res) => {
     try {
-        const { name, phone, role, location, email } = req.body;
-        if (!name || !phone) {
-            return res.status(400).json({ error: 'Name and phone number are required' });
+        const { name, phone, password, location, email } = req.body;
+        if (!name || typeof phone !== 'string' || !isValidPassword(password)) {
+            return res.status(400).json({
+                error: `Name, phone number and a password of at least ${PASSWORD_MIN_LENGTH} characters (maximum ${PASSWORD_MAX_BYTES} UTF-8 bytes) are required`
+            });
         }
 
         const trimmedPhone = phone.replace(/\s+/g, '');
-        
+
         // Check if user exists
         const existingUser = await User.findByPhone(trimmedPhone);
         if (existingUser) {
             return res.status(400).json({ error: 'Phone number already registered' });
         }
 
-        const userRole = role || 'farmer';
-        const userId = await User.create({ 
-            name, 
-            phone: trimmedPhone, 
-            role: userRole, 
-            location: location || '', 
-            email: email || '' 
+        const passwordHash = await hashPassword(password);
+        const userId = await User.create({
+            name,
+            phone: trimmedPhone,
+            role: 'farmer',
+            passwordHash,
+            location: location || '',
+            email: email || ''
         });
 
         const createdUser = await User.findById(userId);
-        const token = jwt.sign({ id: userId }, JWT_SECRET, { expiresIn: '7d' });
-        
-        res.status(201).json({ 
-            token, 
-            user: createdUser || { id: userId, name, phone: trimmedPhone, role: userRole, location, email } 
+        const token = signSession(userId);
+
+        res.status(201).json({
+            token,
+            user: createdUser || { id: userId, name, phone: trimmedPhone, role: 'farmer', location, email }
         });
     } catch (error) {
         console.error('Registration error:', error);
@@ -45,30 +53,32 @@ router.post('/register', async (req, res) => {
 
 router.post('/login', async (req, res) => {
     try {
-        const { phone } = req.body;
-        if (!phone) {
-            return res.status(400).json({ error: 'Phone number is required' });
+        const { phone, password } = req.body;
+        if (typeof phone !== 'string' || typeof password !== 'string') {
+            return res.status(400).json({ error: 'Phone number and password are required' });
+        }
+        if (Buffer.byteLength(password, 'utf8') > PASSWORD_MAX_BYTES) {
+            return res.status(401).json({ error: 'Invalid phone number or password' });
         }
 
         const trimmedPhone = phone.replace(/\s+/g, '');
-        console.log('Login attempt with phone:', trimmedPhone);
-        const user = await User.findByPhone(trimmedPhone);
-        
-        if (!user) {
-            return res.status(400).json({ error: 'Invalid phone number or user not registered' });
+        const user = await User.findForAuthentication(trimmedPhone);
+
+        if (!user || user.is_active === false || !user.password_hash || !(await bcrypt.compare(password, user.password_hash))) {
+            return res.status(401).json({ error: 'Invalid phone number or password' });
         }
 
-        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
-        res.json({ 
-            token, 
-            user: { 
-                id: user.id, 
-                name: user.name, 
-                phone: user.phone, 
-                role: user.role, 
-                location: user.location, 
-                email: user.email 
-            } 
+        const token = signSession(user.id);
+        res.json({
+            token,
+            user: {
+                id: user.id,
+                name: user.name,
+                phone: user.phone,
+                role: user.role,
+                location: user.location,
+                email: user.email
+            }
         });
     } catch (error) {
         console.error('Login error:', error);
@@ -85,4 +95,4 @@ router.get('/me', auth, async (req, res) => {
     }
 });
 
-module.exports = router;
+module.exports = router;

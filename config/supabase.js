@@ -1,8 +1,14 @@
 require('dotenv').config();
 const { createClient } = require('@supabase/supabase-js');
 
-const supabaseUrl = process.env.SUPABASE_URL || "https://zeydhgeayytkgclvfeha.supabase.co";
-const supabaseKey = process.env.SUPABASE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpleWRoZ2VheXl0a2djbHZmZWhhIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3NTc0OTk5NiwiZXhwIjoyMDkxMzI1OTk2fQ.uwidTImByVJmWgGwYbFd7iSVg7ioHSLMGsz_WdrUhyo";
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_KEY
+    || process.env.SUPABASE_SERVICE_ROLE_KEY
+    || process.env.SUPABASE_ANON_KEY;
+
+if (!supabaseUrl || !supabaseKey) {
+    throw new Error('SUPABASE_URL and a Supabase key must be configured');
+}
 
 const supabase = createClient(supabaseUrl, supabaseKey, {
     auth: {
@@ -11,4 +17,4 @@ const supabase = createClient(supabaseUrl, supabaseKey, {
     }
 });
 
-module.exports = { supabase };
+module.exports = { supabase };

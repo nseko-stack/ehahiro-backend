@@ -5,6 +5,8 @@ CREATE TABLE users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
     phone VARCHAR(15) UNIQUE NOT NULL,
+    password_hash VARCHAR(255),
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
     email VARCHAR(100),
     role ENUM('farmer', 'agent', 'admin') NOT NULL,
     location VARCHAR(100),

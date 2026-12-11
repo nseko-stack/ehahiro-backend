@@ -43,14 +43,14 @@ class Subscription {
     static async findSubscribedUsers(cropId, marketId) {
         const { data, error } = await supabase
             .from('subscriptions')
-            .select('user_id, user:users(id, name, phone)')
+            .select('user_id, user:users(id, name, phone, is_active)')
             .eq('crop_id', cropId)
             .eq('market_id', marketId);
         if (error) throw error;
 
         const usersMap = new Map();
         (data || []).forEach(item => {
-            if (item.user && !usersMap.has(item.user.id)) {
+            if (item.user && item.user.is_active !== false && !usersMap.has(item.user.id)) {
                 usersMap.set(item.user.id, {
                     id: item.user.id,
                     name: item.user.name,

@@ -5,7 +5,18 @@ class User {
         const trimmedPhone = phone ? phone.replace(/\s+/g, '') : '';
         const { data, error } = await supabase
             .from('users')
-            .select('*')
+            .select('id, name, phone, email, role, location, created_at')
+            .eq('phone', trimmedPhone)
+            .maybeSingle();
+        if (error) throw error;
+        return data || null;
+    }
+
+    static async findForAuthentication(phone) {
+        const trimmedPhone = phone ? phone.replace(/\s+/g, '') : '';
+        const { data, error } = await supabase
+            .from('users')
+            .select('id, name, phone, email, role, location, created_at, password_hash, is_active')
             .eq('phone', trimmedPhone)
             .maybeSingle();
         if (error) throw error;
@@ -21,7 +32,8 @@ class User {
                 phone: trimmedPhone,
                 email: userData.email || null,
                 role: userData.role,
-                location: userData.location || null
+                location: userData.location || null,
+                password_hash: userData.passwordHash
             }])
             .select()
             .single();
@@ -29,11 +41,13 @@ class User {
         return data.id;
     }
 
-    static async findAll() {
-        const { data, error } = await supabase
+    static async findAll(includeInactive = false) {
+        let query = supabase
             .from('users')
-            .select('id, name, phone, email, role, location, created_at')
+            .select('id, name, phone, email, role, location, created_at, is_active')
             .order('created_at', { ascending: false });
+        if (!includeInactive) query = query.eq('is_active', true);
+        const { data, error } = await query;
         if (error) throw error;
         return data || [];
     }
@@ -41,7 +55,7 @@ class User {
     static async findById(id) {
         const { data, error } = await supabase
             .from('users')
-            .select('*')
+            .select('id, name, phone, email, role, location, created_at, is_active')
             .eq('id', id)
             .maybeSingle();
         if (error) throw error;
@@ -51,8 +65,9 @@ class User {
     static async findAllByRole(role) {
         const { data, error } = await supabase
             .from('users')
-            .select('*')
-            .eq('role', role);
+            .select('id, name, phone, email, role, location, created_at, is_active')
+            .eq('role', role)
+            .eq('is_active', true);
         if (error) throw error;
         return data || [];
     }
@@ -64,6 +79,8 @@ class User {
         if (userData.email !== undefined) updatePayload.email = userData.email;
         if (userData.role !== undefined) updatePayload.role = userData.role;
         if (userData.location !== undefined) updatePayload.location = userData.location;
+        if (userData.passwordHash !== undefined) updatePayload.password_hash = userData.passwordHash;
+        if (userData.isActive !== undefined) updatePayload.is_active = userData.isActive;
 
         const { data, error } = await supabase
             .from('users')
@@ -74,14 +91,15 @@ class User {
         return data && data.length > 0;
     }
 
-    static async delete(id) {
-        const { error } = await supabase
+    static async deactivate(id) {
+        const { data, error } = await supabase
             .from('users')
-            .delete()
-            .eq('id', id);
+            .update({ is_active: false })
+            .eq('id', id)
+            .select('id');
         if (error) throw error;
-        return true;
+        return data && data.length > 0;
     }
 }
 
-module.exports = User;
+module.exports = User;
